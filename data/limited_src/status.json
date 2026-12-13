@@ -1,18 +1,18 @@
 {
- "fetched_at": 1797063913,
+ "fetched_at": 1797143819,
  "ok": true,
  "source": "wiki",
- "got_at": 1797063913,
+ "got_at": 1797143819,
  "page": {
   "events": 75,
   "entries": 661,
-  "ongoing": 24
+  "ongoing": 25
  },
  "files": {
   "current.html": {
    "archive": false,
    "events": 46,
-   "ongoing": 24
+   "ongoing": 25
   },
   "archive.html": {
    "archive": true,
@@ -20,7 +20,7 @@
    "ongoing": 0
   }
  },
- "message": "Wiki から取得しました（イベント 46 件・継続中一覧 24 海域）",
- "message_at": 1797063913,
- "changed_at": 1797063913
+ "message": "Wiki から取得しました（イベント 46 件・継続中一覧 25 海域）",
+ "message_at": 1797143819,
+ "changed_at": 1797143819
 }
