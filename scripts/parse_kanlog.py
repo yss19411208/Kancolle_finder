@@ -150,7 +150,7 @@ def main():
         # 古い fetch_kanlog.py は更新日時を読み取れていなかったので、ページから読む
         data = rawstore.read(os.path.join(args.raw, "raw", "limited.html.gz"))
         for txt in ([gzip.decompress(data).decode("utf-8")] if data else []):
-            m = re.search(r"更新日時[：:]\s*(?:<time[^>]*>)?\s*([0-9]{1,2}/[0-9]{1,2}\s+[0-9]{1,2}:[0-9]{2})", txt)
+            m = re.search(r"更新日時[：:]\s*(?:<[^>]+>\s*)*((?:\d{4}[./-])?\d{1,2}[./-]\d{1,2}\s+\d{1,2}:\d{2})", txt)
             if m:
                 out["site_updated"] = m.group(1)
     with open(args.out, "w", encoding="utf-8") as f:
