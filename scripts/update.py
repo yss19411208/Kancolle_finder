@@ -47,6 +47,7 @@ GAP_EXPECT = 8            # その期間に「8 回以上は出るはず」な�
 NEW_DAYS = 60             # 出始めてからこの日数より短いものは「最近出始めた」(限定の可能性) とする
 RATE_MODES = ("node_s", "node_all", "map_all")
 # 艦ろぐ: 運営者の方のご希望で、出典は「艦ろぐ」へのリンクのみ (データの提供元の名前は書かない)
+KL_STOP_OVERRIDE = 2    # poi で出なくなった艦でも、艦ろぐで poi の最後より後にこれだけ出ていれば常設のまま
 LIM_WAIT_EXPECT = 3     # 限定で継続中なのにアップデート後まだ出ていない艦: 出るはずの回数がこれ未満なら載せたまま
 TABLE_MIN_DAYS = 30     # 「今のドロップ表になってから」で率を出すのは、表が変わって 30 日たってから
 KANLOG_SOURCE = {"name": "艦ろぐ", "url": "https://kanlog.info/", "use": "ドロップ率・期間限定の確認"}
@@ -1092,12 +1093,12 @@ def suspicious(j, node_orig):
     """少ない報告が 1 人・1 時間・1 種類のツールに偏っていないか。偏っていれば理由を返す。"""
     rp = j.get("rep") or {}
     C = j.get("C", 0)
-    if C < 3 or not rp:
+    if C < 2 or not rp:
         return ""
     fp = rp.get("fp", 0)
     if not fp:
         return ""          # 報告者の情報が無い (古い形式のデータ)
-    if (C >= 3 and fp <= 1) or (C >= 20 and fp <= 3):
+    if (C >= 2 and fp <= 1) or (C >= 20 and fp <= 3):      # 2 件以上あって全部同じ 1 人の報告
         return f"報告者が {fp} 人だけ ({C} 件)"
     # 1 時間への集中: 報告者も少ないときだけ (新しい海域の公開直後などは、みんなが同じ時間に出撃するため)
     if C >= 5 and rp.get("hr", 0) >= C * 0.5 and fp <= max(2, C // 3):
@@ -1513,6 +1514,16 @@ def build_drop_data(states, cfg, ships, now, wiki=None, kanlog=None):
             # (2019 年の秋刀魚祭りの朝霜のように、限定のまま何年も続いているものがある)
             kl_lim_use = kl_lab if (use_kl and k3 not in WIKI_NORMAL) else ""   # Wiki で「平時にも出る」マスは除く
             klS, klO, klnS, klnO = kl_counts(m, node, sid) if use_kl else (0, 0, 0, 0)
+            # poi では「出なくなった」でも、艦ろぐでは poi の最終ドロップより後に 2 件以上出ていれば、
+            # まだ出ているとみなす (2-4-M の浦波: poi は 11/06 が最後、艦ろぐでは 12/12 まで出ていた)
+            kl_after = 0
+            if cls == "stopped" and use_kl and j:
+                lastd = jst_date(j["last"])
+                dates = KL[m].get("dates") or []
+                kl_after = sum(v[0] + v[1] for di, v in kln["days"]["ships"].get(str(sid), {}).items()
+                               if int(di) < len(dates) and dates[int(di)] > lastd)
+                if kl_after >= KL_STOP_OVERRIDE:
+                    cls = "intermittent"
             # 公開ページでの扱い
             if k3 in res_force:
                 pub, why = "常設", "manual"
@@ -1618,6 +1629,8 @@ def build_drop_data(states, cfg, ships, now, wiki=None, kanlog=None):
                     nt["lim"] = (nt.get("lim", "") + " / " if nt.get("lim") else "") + \
                         f"艦ろぐでは「期間限定 {kl_lab}」（" + ("Wiki の限定ページに、このマスでは平時にも出ると書かれているため常設）"
                                                           if k3 in WIKI_NORMAL else "艦ろぐを使わない設定のため常設）")
+                if kl_after >= KL_STOP_OVERRIDE and pub == "常設":
+                    nt = dict(nt, change=f"poi では {fmt_dt(j['last'])[:10]} が最後だが、艦ろぐではその後も {kl_after} 件出ている")
                 reason = reason_text(pub, why, cls, j, nt, sus, ds + do,
                                      rank_battles(sid, ns_poi + kls[2], no_poi + kls[3]),
                                      cutoff, nS + nO, kl_lab)
