@@ -1,8 +1,8 @@
 {
- "fetched_at": 1797808856,
+ "fetched_at": 1797894876,
  "ok": true,
  "source": "wiki",
- "got_at": 1797808856,
+ "got_at": 1797894876,
  "page": {
   "events": 76,
   "entries": 707,
@@ -21,6 +21,6 @@
   }
  },
  "message": "Wiki から取得しました（イベント 47 件・継続中一覧 25 海域）",
- "message_at": 1797808856,
- "changed_at": 1797808856
+ "message_at": 1797894876,
+ "changed_at": 1797894876
 }
