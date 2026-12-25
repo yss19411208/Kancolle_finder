@@ -1,6 +1,6 @@
 {
- "fetched_at": 1798147707,
- "ok": true,
+ "fetched_at": 1798234452,
+ "ok": false,
  "source": "wiki",
  "got_at": 1798147707,
  "page": {
@@ -20,7 +20,7 @@
    "ongoing": 0
   }
  },
- "message": "Wiki から取得しました（イベント 47 件・継続中一覧 25 海域）",
- "message_at": 1798147707,
+ "message": "Wiki から取得できませんでした。保存済みのページを使います: HTTP Error 403: Forbidden",
+ "message_at": 1798234452,
  "changed_at": 1798147707
 }
