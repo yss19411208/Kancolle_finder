@@ -1,0 +1,11 @@
+{
+  "sig": "749a2a2c0fc224eeaac0f713a3987c0f10bf9534",
+  "fetched_at": 1798215768,
+  "dump_ver": {
+    "dropshiprecords.gz": "Fri, 25 Dec 2026 16:06:16 GMT|721533103",
+    "createshiprecords.gz": "Fri, 25 Dec 2026 16:06:19 GMT|4097910"
+  },
+  "archive_missing": {
+    "2026-11": 1797906206
+  }
+}
