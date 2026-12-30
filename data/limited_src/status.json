@@ -1,5 +1,5 @@
 {
- "fetched_at": 1798583046,
+ "fetched_at": 1798669624,
  "ok": false,
  "source": "wiki",
  "got_at": 1798147707,
@@ -21,6 +21,6 @@
   }
  },
  "message": "Wiki から取得できませんでした。保存済みのページを使います: HTTP Error 403: Forbidden",
- "message_at": 1798583046,
+ "message_at": 1798669624,
  "changed_at": 1798147707
 }
