@@ -1,17 +1,17 @@
 {
- "fetched_at": 1797486057,
- "ok": true,
+ "fetched_at": 1798669624,
+ "ok": false,
  "source": "wiki",
- "got_at": 1797486057,
+ "got_at": 1798147707,
  "page": {
-  "events": 75,
-  "entries": 661,
+  "events": 76,
+  "entries": 711,
   "ongoing": 25
  },
  "files": {
   "current.html": {
    "archive": false,
-   "events": 46,
+   "events": 47,
    "ongoing": 25
   },
   "archive.html": {
@@ -20,7 +20,7 @@
    "ongoing": 0
   }
  },
- "message": "Wiki から取得しました（イベント 46 件・継続中一覧 25 海域）",
- "message_at": 1797486057,
- "changed_at": 1797486057
+ "message": "Wiki から取得できませんでした。保存済みのページを使います: HTTP Error 403: Forbidden",
+ "message_at": 1798669624,
+ "changed_at": 1798147707
 }

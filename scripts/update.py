@@ -47,6 +47,7 @@ GAP_EXPECT = 8            # その期間に「8 回以上は出るはず」な�
 NEW_DAYS = 60             # 出始めてからこの日数より短いものは「最近出始めた」(限定の可能性) とする
 RATE_MODES = ("node_s", "node_all", "map_all")
 # 艦ろぐ: 運営者の方のご希望で、出典は「艦ろぐ」へのリンクのみ (データの提供元の名前は書かない)
+KL_ALWAYS_DAYS = 365     # 途切れずにこの日数より前から出ている艦は、艦ろぐの印があっても常設
 KL_STOP_OVERRIDE = 2    # poi で出なくなった艦でも、艦ろぐで poi の最後より後にこれだけ出ていれば常設のまま
 LIM_WAIT_EXPECT = 3     # 限定で継続中なのにアップデート後まだ出ていない艦: 出るはずの回数がこれ未満なら載せたまま
 TABLE_MIN_DAYS = 30     # 「今のドロップ表になってから」で率を出すのは、表が変わって 30 日たってから
@@ -1496,6 +1497,7 @@ def build_drop_data(states, cfg, ships, now, wiki=None, kanlog=None):
             page = ("ongoing" if (k3 in on_node or (m, nn) in on_map or kb in on_node)
                     else "ended" if (k3 in ended or (m, None, nn) in ended or kb in ended) else "")
             lim_wait = False
+            kl_always = False
 
             def rank_battles(sid_, a, b):
                 # 最近 (90 日) どのランクで出ているか。記録が無ければ判定期間すべてで見る
@@ -1513,6 +1515,13 @@ def build_drop_data(states, cfg, ships, now, wiki=None, kanlog=None):
             # 艦ろぐで「期間限定」の印が付いていれば、何年出続けていても限定にする
             # (2019 年の秋刀魚祭りの朝霜のように、限定のまま何年も続いているものがある)
             kl_lim_use = kl_lab if (use_kl and k3 not in WIKI_NORMAL) else ""   # Wiki で「平時にも出る」マスは除く
+            # ただし、途切れずに 1 年以上出続けている艦は常設のまま。艦ろぐは、イベント中に出る艦の一覧に
+            # 入っていれば常設の艦にも印を付ける (1-1-C の曙に【年の瀬2026】など)。
+            # 何年も続いている限定 (1-6-B の磯風など) は Wiki の限定ページで限定になる
+            kl_always = bool(kl_lim_use) and bool(j) and j.get("cls") == "continuous" \
+                and j["first"] <= now - KL_ALWAYS_DAYS * DAY
+            if kl_always:
+                kl_lim_use = ""
             klS, klO, klnS, klnO = kl_counts(m, node, sid) if use_kl else (0, 0, 0, 0)
             # poi では「出なくなった」でも、艦ろぐでは poi の最終ドロップより後に 2 件以上出ていれば、
             # まだ出ているとみなす (2-4-M の浦波: poi は 11/06 が最後、艦ろぐでは 12/12 まで出ていた)
@@ -1628,7 +1637,9 @@ def build_drop_data(states, cfg, ships, now, wiki=None, kanlog=None):
                 if kl_lab and pub == "常設":
                     nt["lim"] = (nt.get("lim", "") + " / " if nt.get("lim") else "") + \
                         f"艦ろぐでは「期間限定 {kl_lab}」（" + ("Wiki の限定ページに、このマスでは平時にも出ると書かれているため常設）"
-                                                          if k3 in WIKI_NORMAL else "艦ろぐを使わない設定のため常設）")
+                                                          if k3 in WIKI_NORMAL else
+                                                          f"{fmt_dt(j['first'])[:10]} から途切れずに出ている（イベント中の出現一覧に入っているだけと判断）ので常設）"
+                                                          if kl_always else "艦ろぐを使わない設定のため常設）")
                 if kl_after >= KL_STOP_OVERRIDE and pub == "常設":
                     nt = dict(nt, change=f"poi では {fmt_dt(j['last'])[:10]} が最後だが、艦ろぐではその後も {kl_after} 件出ている")
                 reason = reason_text(pub, why, cls, j, nt, sus, ds + do,
@@ -1883,41 +1894,58 @@ def map_key(m):
     return tuple(int(x) if x.isdigit() else 99 for x in a)
 
 
-def append_history(old, new, now):
+def append_history(old, new, now, state_dir=None):
+    """公開ページの更新履歴 (Update.json)。集計は 2 時間ごとだが、履歴は「その日の最初」と「今」の差だけを書く。
+    途中で外れてまた載った艦 (アップデート直後の限定など) は書かない。常設と限定を入れ替わった艦は 1 行にまとめる。"""
     if not old or not old.get("maps"):
         return False
-    on, ol = drop_sets(old)
+    today = datetime.fromtimestamp(now, JST).strftime("%Y/%m/%d")
+    snap_path = os.path.join(state_dir or ROOT, "history_day.json")
+    snap = load_json(snap_path, {}) or {}
+    if snap.get("date") != today:
+        on, ol = drop_sets(old)            # その日の最初の集計の前の状態
+        snap = {"date": today, "cutoff": old.get("cutoff"),
+                "normal": sorted("|".join(x) for x in on), "limited": sorted("|".join(x) for x in ol)}
+        save_json(snap_path, snap, compact=True)
+    on = {tuple(x.split("|", 2)) for x in snap["normal"]}
+    ol = {tuple(x.split("|", 2)) for x in snap["limited"]}
     nn, nl = drop_sets(new)
+    moved_nl = on & nl - ol          # 常設 → 限定
+    moved_ln = ol & nn - on          # 限定 → 常設
+    groups = (("常駐ドロップ追加", nn - on - moved_ln), ("常駐ドロップ削除", on - nn - moved_nl),
+              ("限定ドロップ追加", nl - ol - moved_nl), ("限定ドロップ終了", ol - nl - moved_ln),
+              ("常駐から限定に", moved_nl), ("限定から常駐に", moved_ln))
     items = []
-    for label, added, removed in (("常駐ドロップ", nn - on, on - nn), ("限定ドロップ", nl - ol, ol - nl)):
-        for verb, s in (("追加", added), ("終了" if label == "限定ドロップ" else "削除", removed)):
-            if not s:
-                continue
-            if len(s) > HISTORY_DETAIL_MAX:
-                items.append(f"{label}{verb}: {len(s)}件")
-                continue
-            grouped = defaultdict(list)
-            for m, node, name in s:
-                grouped[(m, node)].append(name)
-            for (m, node), names in sorted(grouped.items(), key=lambda kv: (map_key(kv[0][0]), kv[0][1])):
-                items.append(f"{label}{verb}: {m}-{node} {'、'.join(sorted(names))}")
-    if old.get("cutoff") != new.get("cutoff") and new.get("cutoff"):
+    for label, s_ in groups:
+        if not s_:
+            continue
+        if len(s_) > HISTORY_DETAIL_MAX:
+            items.append(f"{label}: {len(s_)}件")
+            continue
+        grouped = defaultdict(list)
+        for m, node, name in s_:
+            grouped[(m, node)].append(name)
+        for (m, node), names in sorted(grouped.items(), key=lambda kv: (map_key(kv[0][0]), kv[0][1])):
+            items.append(f"{label}: {m}-{node} {'、'.join(sorted(names))}")
+    if snap.get("cutoff") != new.get("cutoff") and new.get("cutoff"):
         items.insert(0, f"アップデート({new['cutoff']})以降のデータで限定ドロップを再集計")
-    if not items:
-        return False
     path = os.path.join(ROOT, "Update.json")
     hist = load_json(path, [])
     if not isinstance(hist, list):
         hist = []
-    today = datetime.fromtimestamp(now, JST).strftime("%Y/%m/%d")
     if hist and hist[-1].get("auto") and hist[-1].get("更新日時") == today:
-        for it in items:
-            if it not in hist[-1]["更新内容"]:
-                hist[-1]["更新内容"].append(it)
-    else:
+        if hist[-1]["更新内容"] == items:
+            return False
+        if items:
+            hist[-1]["更新内容"] = items          # その日の分は毎回まとめ直す
+        else:
+            hist.pop()                            # 一日のうちに元に戻った: その日の記録は消す
+    elif items:
         hist.append({"更新日時": today, "更新内容": items, "auto": True})
+    else:
+        return False
     save_json(path, hist)
-    log("  更新履歴に追記: " + " / ".join(items[:5]) + (" ..." if len(items) > 5 else ""))
+    log("  更新履歴 (今日の分): " + (" / ".join(items[:5]) + (" ..." if len(items) > 5 else "") if items else "変化なし"))
     return True
 
 
@@ -2140,7 +2168,7 @@ def main():
     if now - lst.get("message_at", 0) < 3 * 3600 and lst.get("ok") is False:
         notes.append(lst.get("message", "限定ページを取得できませんでした"))
     build = build_build_data(build_states, ships, now)
-    append_history(old_drop, drop, now)
+    append_history(old_drop, drop, now, args.state_dir)
     old_build = load_json(os.path.join(ROOT, "Build_Data.json"))
     changed = not same(old_drop, drop) or not same(old_build, build)
     write_update_log(old_drop, drop, build, old_build, now, notes, changed)

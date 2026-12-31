@@ -9,6 +9,8 @@
 """
 import base64
 import calendar
+import gzip
+import hashlib
 import hmac
 import json
 import os
@@ -17,6 +19,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from functools import wraps
 
@@ -330,17 +333,34 @@ def put_limsrc(which):
     """限定ページを保存した HTML を受け取って、リポジトリに置く。"""
     if which not in LIMSRC:
         abort(404)
-    path, must = LIMSRC[which]
     body = request.get_json(silent=True) or {}
-    html = body.get("html")
+    err = save_limsrc(which, body.get("html"),
+                      f"管理画面: 限定ページ ({'今のページ' if which == 'current' else 'アーカイブ'}) の HTML を更新")
+    if err:
+        return jsonify(error=err), 400
+    return jsonify(ok=True, encrypted=bool(RAW_KEY))
+
+
+def check_limsrc(which, html):
+    """艦これ攻略Wiki の限定ページの HTML か確かめる。おかしければ理由を返す。"""
+    path, must = LIMSRC[which]
     if not isinstance(html, str) or len(html) < 1000:
-        return jsonify(error="HTML が空か短すぎます"), 400
+        return "HTML が空か短すぎます"
     head = html[:20000]
     if "期間限定ドロップ" not in head or must not in head or "ドロップ対象" not in html:
-        return jsonify(error=f"艦これ攻略Wiki「{'期間限定ドロップイベント' if which == 'current' else '期間限定ドロップイベント/アーカイブ_終了済ドロップ'}」"
-                             "のページを保存した HTML ではないようです"), 400
+        return (f"艦これ攻略Wiki「{'期間限定ドロップイベント' if which == 'current' else '期間限定ドロップイベント/アーカイブ_終了済ドロップ'}」"
+                "のページを保存した HTML ではないようです")
     if which == "current" and "アーカイブ" in (head.split("<title>", 1)[-1].split("</title>", 1)[0]):
-        return jsonify(error="これはアーカイブのページです。「アーカイブのページ」の方から送ってください"), 400
+        return "これはアーカイブのページです。「アーカイブのページ」の方から送ってください"
+    return ""
+
+
+def save_limsrc(which, html, message):
+    """限定ページの HTML をリポジトリに置く (push で集計が始まる)。おかしければ理由を返す。"""
+    err = check_limsrc(which, html)
+    if err:
+        return err
+    path, _ = LIMSRC[which]
     # 公開リポジトリに Wiki のページを読める形で置かないよう、RAW_KEY があれば暗号化して「.enc」で置く
     # (GitHub Actions 側の scripts/rawstore.py と同じ方式・同じ鍵)
     data = html.encode("utf-8")
@@ -348,11 +368,7 @@ def put_limsrc(which):
     if RAW_KEY:
         data = encrypt_raw(data)
         path = path + ".enc"
-    payload = {
-        "message": f"管理画面: 限定ページ ({'今のページ' if which == 'current' else 'アーカイブ'}) の HTML を更新",
-        "content": base64.b64encode(data).decode(),
-        "branch": BRANCH,
-    }
+    payload = {"message": message, "content": base64.b64encode(data).decode(), "branch": BRANCH}
     sha = file_sha(path)
     if sha:
         payload["sha"] = sha
@@ -362,7 +378,7 @@ def put_limsrc(which):
         if old:
             gh("DELETE", f"/contents/{plain}", {"message": "管理画面: 平文の原本を削除 (暗号化したものに置き換え)",
                                                 "sha": old, "branch": BRANCH})
-    return jsonify(ok=True, encrypted=bool(RAW_KEY))
+    return ""
 
 
 RAW_KEY = os.environ.get("RAW_KEY", "").strip()
@@ -399,7 +415,7 @@ def kanlog_status():
                   "created_at": r["created_at"], "url": r["html_url"]} for r in res.get("workflow_runs", [])]
     except GitHubError:
         runs_ = []
-    return jsonify(meta=meta, runs=runs_, watch=WATCH)
+    return jsonify(meta=meta, runs=runs_, watch=WATCH, wiki=WIKI)
 
 
 @app.route("/api/kanlog/run", methods=["POST"])
@@ -462,16 +478,111 @@ def _kanlog_watch_once(now):
     return True
 
 
+# ---------------------------------------------------------------- Wiki の限定ページの取得 (1 日 1 回)
+# 艦これ攻略Wiki が GitHub Actions からの取得を 403 で断るようになったので、このサーバーから 1 日 1 回、
+# 「期間限定ドロップイベント」のページを 1 枚だけ取って、変わっていればリポジトリに置く (置くと集計が始まる)。
+# ブラウザのふりはせず、何のプログラムかと連絡先が分かる名前で取りに行く。前回と同じなら送らない。
+# 止めるには .env に WIKI_FETCH=0 と書く。
+WIKI_URL = "https://wikiwiki.jp/kancolle/" + urllib.parse.quote("期間限定ドロップイベント")
+WIKI_UA = (f"Kancolle_finder/1.0 (drop-rate site; once a day; +https://github.com/{REPO}) "
+           "Python-urllib")
+WIKI_HOUR = int(os.environ.get("WIKI_FETCH_HOUR", "6"))      # 日本時間のこの時台に取る
+WIKI_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".wiki_fetch.json")          # 前回の取得 (ETag・中身のハッシュ・日付)
+WIKI = {"enabled": os.environ.get("WIKI_FETCH", "1") != "0", "last_try": 0, "last_ok": 0, "last_change": 0,
+        "message": ""}
+
+
+def _wiki_state():
+    try:
+        with open(WIKI_STATE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _wiki_fetch_once(now, force=False):
+    jst = time.gmtime(now + 9 * 3600)
+    st = _wiki_state()
+    today = time.strftime("%Y-%m-%d", jst)
+    if not force and (jst.tm_hour != WIKI_HOUR or st.get("date") == today):
+        return None
+    st["date"] = today
+    WIKI["last_try"] = now
+    headers = {"User-Agent": WIKI_UA, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+               "Accept-Language": "ja,en;q=0.5", "Accept-Encoding": "gzip"}
+    if st.get("etag"):
+        headers["If-None-Match"] = st["etag"]
+    if st.get("modified"):
+        headers["If-Modified-Since"] = st["modified"]
+    req = urllib.request.Request(WIKI_URL, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            st["etag"] = r.headers.get("ETag") or ""
+            st["modified"] = r.headers.get("Last-Modified") or ""
+    except urllib.error.HTTPError as e:
+        if e.code == 304:
+            WIKI.update(last_ok=now, message="Wiki のページは前回から変わっていません")
+            _wiki_save(st)
+            return False
+        WIKI["message"] = f"Wiki から取得できませんでした: HTTP {e.code}（管理画面から手動で送ることもできます）"
+        _wiki_save(st)
+        return False
+    html = raw.decode("utf-8", errors="replace")
+    h = hashlib.sha256(raw).hexdigest()
+    WIKI["last_ok"] = now
+    if h == st.get("hash"):
+        WIKI["message"] = "Wiki のページは前回から変わっていません"
+        _wiki_save(st)
+        return False
+    err = save_limsrc("current", html, f"サーバー: Wiki の限定ページを取得 ({time.strftime('%Y/%m/%d %H:%M', jst)})")
+    if err:
+        WIKI["message"] = f"取得したページがおかしいので送りませんでした: {err}"
+        _wiki_save(st)
+        return False
+    st["hash"] = h
+    _wiki_save(st)
+    WIKI.update(last_change=now, message="Wiki のページが変わっていたので送りました（集計が始まります）")
+    return True
+
+
+def _wiki_save(st):
+    try:
+        with open(WIKI_STATE, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+    except OSError:
+        pass
+
+
+@app.route("/api/wiki/run", methods=["POST"])
+@login_required
+def wiki_run():
+    """Wiki の限定ページを今すぐ取りに行く。"""
+    try:
+        r = _wiki_fetch_once(time.time(), force=True)
+    except Exception as e:  # noqa: BLE001
+        return jsonify(error=f"取得できませんでした: {e}"), 502
+    return jsonify(ok=True, changed=bool(r), message=WIKI["message"])
+
+
 def _kanlog_watch_loop():
     while True:
         time.sleep(60)
-        try:
-            _kanlog_watch_once(time.time())
-        except Exception as e:  # noqa: BLE001  見張りが止まらないように、何があっても続ける
-            WATCH["message"] = f"見張りでエラー: {e}"
+        if WATCH["enabled"]:
+            try:
+                _kanlog_watch_once(time.time())
+            except Exception as e:  # noqa: BLE001  見張りが止まらないように、何があっても続ける
+                WATCH["message"] = f"見張りでエラー: {e}"
+        if WIKI["enabled"]:
+            try:
+                _wiki_fetch_once(time.time())
+            except Exception as e:  # noqa: BLE001
+                WIKI["message"] = f"Wiki の取得でエラー: {e}"
 
 
-if WATCH["enabled"] and TOKEN:
+if (WATCH["enabled"] or WIKI["enabled"]) and TOKEN:
     threading.Thread(target=_kanlog_watch_loop, name="kanlog-watch", daemon=True).start()
 
 

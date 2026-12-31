@@ -800,20 +800,22 @@ function renderKanlog() {
 }
 async function loadKanlog() {
   try { KL = await api('/api/kanlog'); } catch (e) { toast(e.message, true); }
-  renderKanlog();
+  renderKanlog(); renderLimStatus();
 }
 function renderLimStatus() {
+  const W = (typeof KL !== 'undefined' && KL) ? KL.wiki : null;
   const st = S.limstatus || {}, pg = st.page || (S.limpage ? { events: (S.limpage.events || []).length, entries: (S.limpage.entries || []).length, ongoing: Object.keys(S.limpage.ongoing || {}).length } : null);
   const t = x => x ? fmt(new Date(x * 1000)) : '—';
   const files = st.files || {};
   const rows = [
     ['読み取った内容', pg ? `イベント ${pg.events} 件・艦 ${pg.entries} 件・継続中一覧 ${pg.ongoing} 海域` : '—'],
-    ['Wiki から最後に取れた日時', t(st.got_at)],
-    ['最後に取りに行った日時', t(st.fetched_at) + (st.ok === false ? '（失敗）' : '')],
-    ['内容が最後に変わった日時', t(st.changed_at)],
+    ['サーバーが最後に取りに行った日時', !W ? '—' : !W.enabled ? '止めている（.env の WIKI_FETCH=0）' : t(W.last_try)],
+    ['サーバーが最後に取れた日時', W ? t(W.last_ok) : '—'],
+    ['サーバーが最後に送った日時（内容が変わった）', W ? t(W.last_change) : '—'],
+    ['サーバーの知らせ', W?.message || '—'],
+    ['読み取った原本が最後に変わった日時', t(st.changed_at)],
     ['今のページ', files['current.html'] ? `イベント ${files['current.html'].events} 件・継続中一覧 ${files['current.html'].ongoing} 海域` : 'なし'],
     ['アーカイブ', files['archive.html'] ? `イベント ${files['archive.html'].events} 件` : 'なし'],
-    ['最後の知らせ', st.message || '—'],
   ];
   $('limStatus').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', { class: k === '最後の知らせ' && st.ok === false ? 'warn' : '' }, v)]));
 }
@@ -928,6 +930,12 @@ $('klRun').addEventListener('click', async e => {
   finally { setTimeout(() => { e.target.disabled = false; }, 8000); }
 });
 $('klReload').addEventListener('click', () => loadKanlog());
+$('wikiRun').addEventListener('click', async e => {
+  e.target.disabled = true;
+  try { const r = await api('/api/wiki/run', {}); toast(r.message || '取得しました'); loadKanlog(); if (r.changed) watchRuns(); }
+  catch (err) { toast(err.message, true); }
+  finally { e.target.disabled = false; }
+});
 $('histMonths').addEventListener('change', e => {
   S.config.history_months = Number(e.target.value);
   markDirty('config', `常設を判定する期間を ${e.target.value} か月に変更`);
