@@ -4,14 +4,14 @@
  "source": "wiki",
  "got_at": 1798147707,
  "page": {
-  "events": 76,
-  "entries": 711,
+  "events": 77,
+  "entries": 749,
   "ongoing": 25
  },
  "files": {
   "current.html": {
    "archive": false,
-   "events": 47,
+   "events": 48,
    "ongoing": 25
   },
   "archive.html": {
@@ -22,5 +22,5 @@
  },
  "message": "Wiki から取得できませんでした。保存済みのページを使います: HTTP Error 403: Forbidden",
  "message_at": 1798669624,
- "changed_at": 1798874611
+ "changed_at": 1798875349
 }
