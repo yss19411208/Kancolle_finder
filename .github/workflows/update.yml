@@ -21,6 +21,7 @@ on:
       - Normal_Drop_Ship.json
       - scripts/update.py          # 集計のプログラムを直したときも、すぐ作り直す
       - scripts/parse_limited_page.py
+      - scripts/fetch_limited_page.py
       - scripts/parse_kanlog.py
       - data/limited_extra.json
       - data/limited_src/current.html   # 管理画面から限定ページの HTML を送ったとき
@@ -68,6 +69,16 @@ jobs:
       - run: pip install --quiet -r scripts/requirements.txt
 
       # 平文で置いてある原本 (限定ページの HTML) があれば暗号化する (RAW_KEY が無ければ何もしない)
+      # git の衝突の印 (<<<<<<<) が入ったまま push されたファイルがあれば、壊れた設定で集計しないように止める。
+      # (data/limited_page.json は次の手順で作り直すので除く)
+      - name: 衝突したままのファイルが無いか確かめる
+        run: |
+          BAD=$(git grep -l -E '^(<<<<<<<|>>>>>>>) ' -- '*.json' '*.py' '*.yml' '*.html' '*.js' ':!data/limited_page.json' || true)
+          if [ -n "$BAD" ]; then
+            echo "::error::git の衝突の印が入ったままのファイルがあります: $BAD"
+            exit 1
+          fi
+
       - name: 原本を暗号化
         run: python scripts/rawstore.py migrate data/limited_src
 

@@ -265,7 +265,11 @@ def build_page(sources):
     add_extra(events, entries)
     entries = [list(x) for x in dict.fromkeys(tuple(e) for e in entries)]
     path = os.path.join(ROOT, 'data', 'limited_page.json')
-    page = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            page = json.load(f)
+    except (OSError, ValueError):
+        page = {}       # 無い・壊れている (git の衝突の印が入ったなど): 一から作る
     page.update({"source": "艦これ攻略Wiki 期間限定ドロップイベント / 終了済アーカイブ",
                  "events": events, "entries": entries,
                  "normal": [list(x) for x in dict.fromkeys(tuple(e) for e in NORMAL)]})

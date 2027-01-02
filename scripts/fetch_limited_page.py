@@ -103,8 +103,11 @@ def main():
     if not srcs:
         print("data/limited_src/ に HTML が無いので、data/limited_page.json はそのままにします")
         return
-    before = summary(json.load(open(os.path.join(P.ROOT, "data", "limited_page.json"), encoding="utf-8"))) \
-        if os.path.exists(os.path.join(P.ROOT, "data", "limited_page.json")) else {}
+    try:
+        with open(os.path.join(P.ROOT, "data", "limited_page.json"), encoding="utf-8") as f:
+            before = summary(json.load(f))
+    except (OSError, ValueError):
+        before = {}       # 無い・壊れている (git の衝突の印が入ったなど): 作り直す
     page, info = P.build_page(srcs)
     if not page.get("events"):
         print("::warning::限定ページを読み取れませんでした。data/limited_page.json はそのままにします")
