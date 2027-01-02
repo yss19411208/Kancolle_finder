@@ -484,8 +484,7 @@ def _kanlog_watch_once(now):
 # ブラウザのふりはせず、何のプログラムかと連絡先が分かる名前で取りに行く。前回と同じなら送らない。
 # 止めるには .env に WIKI_FETCH=0 と書く。
 WIKI_URL = "https://wikiwiki.jp/kancolle/" + urllib.parse.quote("期間限定ドロップイベント")
-WIKI_UA = (f"Kancolle_finder/1.0 (drop-rate site; once a day; +https://github.com/{REPO}) "
-           "Python-urllib")
+WIKI_UA = f"Kancolle_finder/1.0 (drop-rate site; once a day; +https://github.com/{REPO})"
 WIKI_HOUR = int(os.environ.get("WIKI_FETCH_HOUR", "6"))      # 日本時間のこの時台に取る
 WIKI_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".wiki_fetch.json")          # 前回の取得 (ETag・中身のハッシュ・日付)
 WIKI = {"enabled": os.environ.get("WIKI_FETCH", "1") != "0", "last_try": 0, "last_ok": 0, "last_change": 0,
@@ -514,14 +513,10 @@ def _wiki_fetch_once(now, force=False):
         headers["If-None-Match"] = st["etag"]
     if st.get("modified"):
         headers["If-Modified-Since"] = st["modified"]
-    req = urllib.request.Request(WIKI_URL, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            raw = r.read()
-            if r.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
-            st["etag"] = r.headers.get("ETag") or ""
-            st["modified"] = r.headers.get("Last-Modified") or ""
+        raw, rh = _wiki_get(headers)
+        st["etag"] = rh.get("etag") or ""
+        st["modified"] = rh.get("last-modified") or ""
     except urllib.error.HTTPError as e:
         if e.code == 304:
             WIKI.update(last_ok=now, message="Wiki のページは前回から変わっていません")
@@ -546,6 +541,46 @@ def _wiki_fetch_once(now, force=False):
     _wiki_save(st)
     WIKI.update(last_change=now, message="Wiki のページが変わっていたので送りました（集計が始まります）")
     return True
+
+
+def _wiki_get(headers):
+    """Wiki のページを取る。Python の標準の通信は Cloudflare に断られることがあるので、
+    そのときは同じ名前・同じヘッダーのまま curl で取り直す (ブラウザのふりはしない)。
+    戻り値: (中身, {小文字のヘッダー名: 値})"""
+    req = urllib.request.Request(WIKI_URL, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            return raw, {k.lower(): v for k, v in r.headers.items()}
+    except urllib.error.HTTPError as e:
+        if e.code != 403:
+            raise
+    args = ["curl", "-s", "--compressed", "-m", "60", "-D", "-", "-o", "-"]
+    for k, v in headers.items():
+        if k != "Accept-Encoding":
+            args += ["-H", f"{k}: {v}"]
+    r = subprocess.run(args + [WIKI_URL], capture_output=True, check=False)
+    if r.returncode != 0:
+        raise urllib.error.HTTPError(WIKI_URL, 599, "curl failed", {}, None)
+    out = r.stdout
+    # 途中に「HTTP/1.1 100」などが挟まることがあるので、最後のヘッダーの塊を使う
+    while True:
+        head, sep, body = out.partition(b"\r\n\r\n")
+        if body.startswith(b"HTTP/"):
+            out = body
+            continue
+        break
+    lines = head.decode("latin-1").split("\r\n")
+    code = int(lines[0].split()[1]) if lines and len(lines[0].split()) > 1 else 599
+    rh = {}
+    for ln in lines[1:]:
+        k, _, v = ln.partition(":")
+        rh[k.strip().lower()] = v.strip()
+    if code != 200:
+        raise urllib.error.HTTPError(WIKI_URL, code, "HTTP error", {}, None)
+    return body, rh
 
 
 def _wiki_save(st):
